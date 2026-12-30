@@ -19,9 +19,10 @@ from app.models import Call, Patient, utcnow
 from app.schemas import (
     STATES, PatientCreate, PatientUpdate, check_phone, field_errors, parse_date,
 )
-from app.services import patients
+from app.services import appointments, patients
 
 log = logging.getLogger("registration")
+MAX_IDENTITY_CHECKS = 3
 STATE_NAMES = {code: name.title() for name, code in STATES.items() if name != "washington dc"}
 
 LABELS = {
@@ -72,14 +73,22 @@ def review_details(session: Session, call_id: str, args: dict[str, Any]) -> dict
     patient = None
 
     if existing_phone or existing_birth_date:
+        call = get_call(session, call_id)
+        if call.failed_identity_checks >= MAX_IDENTITY_CHECKS:
+            return {
+                "status": "locked",
+                "next": "Say you cannot verify their identity on this call, so the record cannot be changed. "
+                        "Do not try again. Offer a new registration, or say goodbye.",
+            }
         matches = match_existing(session, existing_phone, existing_birth_date)
         if len(matches) != 1:
+            call.failed_identity_checks += 1
+            session.commit()
             log_event("existing_patient_not_matched", call_id, matches=len(matches))
             return {
                 "status": "not_verified",
                 "next": "Say those details do not match one record, without saying which part is wrong. "
-                        "Ask for the phone number and date of birth on file once more. "
-                        "If it fails again, offer a new registration.",
+                        "Ask for the phone number and date of birth on file once more.",
             }
         patient = matches[0]
         if "address_line_1" in details:  # a new street address must not keep the old unit number
@@ -112,13 +121,13 @@ def review_details(session: Session, call_id: str, args: dict[str, Any]) -> dict
     if corrected:
         return {
             "status": "ready_to_confirm",
-            "read_back": read_back(corrected),
+            "read_back": changes_read_back(corrected),
             "next": "The caller already heard the rest. Read back only this correction, then ask if everything is "
                     "correct now. Only a clear yes means save_details.",
         }
     return {
         "status": "ready_to_confirm",
-        "read_back": read_back(call.draft),
+        "read_back": changes_read_back(draft) if patient else full_read_back(draft, model.model_fields_set),
         "next": "Read all of read_back to the caller, then ask if everything is correct. "
                 "Only a clear yes means save_details. For any change, call review_details again.",
     }
@@ -131,8 +140,7 @@ def save_details(session: Session, call_id: str, args: dict[str, Any]) -> dict[s
         return {"status": "nothing_to_save", "next": "Call review_details first and read the details back."}
 
     if call.draft_state == "saved":
-        patient = session.get(Patient, call.patient_id)
-        return saved(patient)
+        return saved(session, call)
 
     if call.draft_patient_id:
         patient = patients.get_patient(session, call.draft_patient_id)
@@ -147,10 +155,35 @@ def save_details(session: Session, call_id: str, args: dict[str, Any]) -> dict[s
     call.draft_state = "saved"
     session.commit()  # patient and call are saved together, or not at all
     log_event("patient_saved", call_id, outcome=call.outcome, patient_id=str(patient.patient_id), data=call.draft)
-    return saved(patient)
+    return saved(session, call)
 
 
-TOOLS = {"find_patient": find_patient, "review_details": review_details, "save_details": save_details}
+def book_appointment(session: Session, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Book the first visit for the patient registered in this call."""
+    call = get_call(session, call_id)
+    if call.draft_state != "saved":
+        return {"status": "not_registered", "next": "Finish and save the registration first."}
+    appointment = appointments.book(session, session.get(Patient, call.patient_id), str(args.get("slot_id") or ""))
+    if appointment is None:
+        return {
+            "status": "not_available",
+            "times": appointments.as_options(appointments.open_slots(session)),
+            "next": "Say that time is not available and offer these times.",
+        }
+    log_event("appointment_booked", call_id, starts_at=appointment.starts_at.isoformat())
+    return {
+        "status": "booked",
+        "time": appointments.spoken_time(appointment.starts_at),
+        "next": "Confirm this day and time, say goodbye, then end the call.",
+    }
+
+
+TOOLS = {
+    "find_patient": find_patient,
+    "review_details": review_details,
+    "save_details": save_details,
+    "book_appointment": book_appointment,
+}
 
 
 # --- End of call -----------------------------------------------------------
@@ -192,12 +225,16 @@ def invalid(problems: list[dict[str, str]]) -> dict[str, Any]:
     }
 
 
-def saved(patient: Patient) -> dict[str, Any]:
-    return {
-        "status": "saved",
-        "first_name": patient.first_name,
-        "next": "Tell the caller by first name that they are all set, say goodbye, then end the call.",
-    }
+def saved(session: Session, call: Call) -> dict[str, Any]:
+    result: dict[str, Any] = {"status": "saved", "first_name": session.get(Patient, call.patient_id).first_name}
+    if call.outcome == "registered":
+        result["times"] = appointments.as_options(appointments.open_slots(session))
+        result["next"] = ("Tell the caller by first name that they are all set. Then ask if they would like a first "
+                          "appointment, and offer these times. If they choose one, call book_appointment. If not, "
+                          "say goodbye and end the call.")
+    else:
+        result["next"] = "Tell the caller by first name that they are all set, say goodbye, then end the call."
+    return result
 
 
 def digits(value: str) -> str:
@@ -235,8 +272,25 @@ def corrections(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]
     return changed if len(changed) <= 3 and not removed else {}
 
 
-def read_back(draft: dict[str, Any]) -> str:
-    return ". ".join(f"{LABELS[name]}: {spoken(name, value)}" for name, value in draft.items() if value) + "."
+def changes_read_back(details: dict[str, Any]) -> str:
+    return ". ".join(f"{LABELS[name]}: {spoken(name, value)}" for name, value in details.items() if value) + "."
+
+
+def full_read_back(draft: dict[str, Any], given: set[str]) -> str:
+    """Everything the caller gave, in as few words as possible, because they have to listen to all of it."""
+    say = {name: spoken(name, value) for name, value in draft.items() if value and name in given}
+    street = ", ".join(say[name] for name in ("address_line_1", "address_line_2", "city", "state") if name in say)
+    parts = [
+        f"{say['first_name']} {say['last_name']}",
+        f"born {say['date_of_birth']}",
+        f"sex: {say['sex']}",
+        f"phone number {say['phone_number']}",
+        f"address: {street}, {say['zip_code']}",
+    ]
+    main = {"first_name", "last_name", "date_of_birth", "sex", "phone_number", "address_line_1", "address_line_2",
+            "city", "state", "zip_code"}
+    parts += [f"{LABELS[name]}: {value}" for name, value in say.items() if name not in main]
+    return ". ".join(parts) + "."
 
 
 def log_event(event: str, call_id: str, **details: Any) -> None:

@@ -78,7 +78,20 @@ class Call(Base):
     draft_patient_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     # in_progress, registered, updated, dropped_before_confirmation, not_completed
     outcome: Mapped[str] = mapped_column(String(40), default="in_progress")
+    # Wrong phone and date-of-birth pairs given in this call.
+    failed_identity_checks: Mapped[int] = mapped_column(default=0, server_default="0")
     ended_reason: Mapped[str | None] = mapped_column(String(150))
     transcript: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Appointment(Base):
+    """A first visit. One per patient, and one patient per time."""
+
+    __tablename__ = "appointments"
+
+    appointment_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.patient_id"), unique=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime, unique=True)  # clinic local time
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

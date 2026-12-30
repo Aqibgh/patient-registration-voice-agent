@@ -37,11 +37,13 @@ def agent(client):
     """Calls a tool the way Vapi does, and returns the parsed result."""
     import json
 
-    def call(tool, args=None, call_id="call-1", as_text=False):
+    def call(tool, args=None, call_id="call-1", as_text=False, history=None):
         arguments = args or {}
         body = {"message": {"type": "tool-calls", "call": {"id": call_id}, "toolCallList": [
             {"id": "t1", "type": "function",
              "function": {"name": tool, "arguments": json.dumps(arguments) if as_text else arguments}}]}}
+        if history:
+            body["message"]["artifact"] = {"messages": history}
         response = client.post("/vapi/webhook", json=body, headers={"X-Vapi-Secret": SECRET})
         assert response.status_code == 200
         [result] = response.json()["results"]

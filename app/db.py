@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, Session
 
 from app.config import get_settings
@@ -30,7 +31,11 @@ def get_engine() -> Engine:
 def create_tables() -> None:
     from app import models  # noqa: F401 - registers the tables
 
-    Base.metadata.create_all(get_engine())
+    try:
+        Base.metadata.create_all(get_engine())
+    except (IntegrityError, ProgrammingError):
+        # Two instances started together and the other one created a table first.
+        Base.metadata.create_all(get_engine())
 
 
 def get_session() -> Iterator[Session]:

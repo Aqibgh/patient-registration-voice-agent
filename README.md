@@ -30,16 +30,18 @@ Caller <-> Vapi (phone line, speech-to-text, GPT-4.1, voice)
 | Voice agent prompt, with comments | `app/agent/prompt.md` |
 | Agent settings: tools, voice, timing | `app/agent/assistant.py` |
 | Call logic: review, confirm, save | `app/services/registration.py` |
+| First appointments | `app/services/appointments.py` |
 | Validation rules | `app/schemas.py` |
 | Tables and constraints | `app/models.py` |
 
 ### The main design decision
 
-**The language model never writes to the database.** It has three tools:
+**The language model never writes to the database.** It has four tools:
 
 1. `find_patient` checks whether a phone number is already registered.
 2. `review_details` validates everything, stores a draft, and returns the text to read back.
-3. `save_details` takes no patient data. It saves the stored draft.
+3. `save_details` takes no patient data. It saves the stored draft, and refuses if the caller has not spoken since the read-back.
+4. `book_appointment` books one of the times the backend offered, after the registration is saved.
 
 The backend writes the read-back from the same draft it later saves, so a detail cannot change between the caller's "yes" and the database. The phone agent and the REST API share the same validation and service code.
 
@@ -120,11 +122,14 @@ This creates the assistant and a free U.S. number. Run it again without the opti
 | Call drops before the caller confirms | No patient is created. The dashboard shows "Dropped before confirmation" |
 | Database write fails | The transaction is undone, and the caller is told and offered another try |
 | The model or Vapi repeats a save | The same result is returned, with no second patient |
+| Caller keeps giving the wrong date of birth | After three tries, that call can no longer change an existing record |
+| Two callers want the same appointment | A database constraint lets one have it; the other is offered new times |
 | Caller goes silent | The agent checks in twice, then ends the call |
 
 ## Extras included
 
 - Recognizes returning callers by phone number and updates their record after checking their date of birth
+- A first appointment after registration, on a made-up clinic schedule
 - Spanish
 - A transcript stored for each call
 - Dashboard
@@ -137,13 +142,14 @@ This creates the assistant and a free U.S. number. Run it again without the opti
 - **Phone numbers can be shared**, because families often share one. The date of birth tells records apart.
 - **Phone validation checks the length and first digit**, not whether the number really exists. This allows common test numbers such as 555-123-4567.
 - **Names may contain spaces**, for names such as "De La Cruz". The original rule listed letters, hyphens and apostrophes only.
-- **Repeated date-of-birth guesses are not limited.**
-- The agent decides what counts as a "yes". The prompt is strict about it, but the backend cannot check it.
+- **Identity checks are limited per call, not per phone number.** Someone could call again and guess more.
+- **The agent judges what counts as a "yes".** The backend checks only that the caller spoke after the read-back.
+- **Appointments are a mock schedule** with three times each working day. There is no cancelling or time zone handling.
 
 ## Next steps
 
-1. Limit identity checks per call, and add request rate limits.
+1. Limit identity checks across calls, and add request rate limits.
 2. Let a caller resume after a dropped call.
 3. Add automated conversation tests that run simulated callers against the prompt.
 4. Use database migrations instead of creating tables at startup.
-5. Offer a first appointment after registration.
+5. Connect appointments to a real clinic calendar.

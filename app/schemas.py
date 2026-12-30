@@ -47,7 +47,7 @@ def clean(value: Any) -> Any:
 def check_name(value: str) -> str:
     if len(value) > 50 or not NAME.fullmatch(value):
         raise ValueError("must be 1 to 50 letters; hyphens and apostrophes are allowed")
-    return value
+    return value.title() if value.islower() else value  # speech-to-text sometimes drops capitals
 
 
 def parse_date(value: Any) -> Any:

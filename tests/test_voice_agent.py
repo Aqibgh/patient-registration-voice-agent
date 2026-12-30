@@ -14,10 +14,10 @@ def test_full_registration(client, agent, end_call, patient):
     assert agent("find_patient", {"phone_number": "5551234567"})["status"] == "not_found"
     review = agent("review_details", patient, as_text=True)
     assert review["status"] == "ready_to_confirm"
-    assert "last name: Davis, spelled D-A-V-I-S" in review["read_back"]
-    assert "date of birth: March 5, 1990" in review["read_back"]
-    assert "phone number: 5 5 5, 1 2 3, 4 5 6 7" in review["read_back"]
-    assert "state: Texas" in review["read_back"]
+    assert review["read_back"] == (
+        "Jane Davis, spelled D-A-V-I-S. born March 5, 1990. sex: Female. phone number 5 5 5, 1 2 3, 4 5 6 7. "
+        "address: 12 Oak Street, Austin, Texas, 7 8 7 0 1."
+    )
     assert records(client) == []  # nothing is saved before the caller says yes
     assert agent("save_details")["first_name"] == "Jane"
     end_call()
@@ -46,7 +46,7 @@ def test_only_the_correction_is_read_again(client, agent, patient):
     review = agent("review_details", {**patient, "zip_code": "78702"})
     assert review["read_back"] == "ZIP code: 7 8 7 0 2."
     start_over = {**patient, "first_name": "Ana", "last_name": "Diaz", "city": "Dallas", "zip_code": "75201"}
-    assert "date of birth" in agent("review_details", start_over)["read_back"]
+    assert "born March 5, 1990" in agent("review_details", start_over)["read_back"]
 
 
 def test_optional_details_are_offered_before_the_read_back(client, agent, patient):
@@ -54,6 +54,11 @@ def test_optional_details_are_offered_before_the_read_back(client, agent, patien
     assert review["status"] == "offer_optional_details"
     assert agent("save_details")["status"] == "nothing_to_save"
     assert agent("review_details", {**patient, "optional_details_offered": True})["status"] == "ready_to_confirm"
+
+
+def test_names_without_capitals_are_fixed(client, agent, patient):
+    review = agent("review_details", {**patient, "first_name": "ana maria", "last_name": "McDonald"})
+    assert review["read_back"].startswith("Ana Maria McDonald")
 
 
 def test_saving_twice_creates_one_patient(client, agent, patient):
@@ -107,6 +112,53 @@ def test_update_needs_the_right_birth_date(client, agent, patient):
         assert result["status"] == "not_verified"
     assert agent("save_details")["status"] == "nothing_to_save"
     assert records(client)[0]["city"] == "Austin"
+
+
+def test_identity_guesses_are_limited(client, agent, patient):
+    client.post("/patients", json=patient)
+    right = {"existing_phone_number": patient["phone_number"], "existing_date_of_birth": patient["date_of_birth"], "city": "Waco"}
+    for day in ("01", "02", "03"):
+        guess = {**right, "existing_date_of_birth": f"01/{day}/1990"}
+        assert agent("review_details", guess)["status"] == "not_verified"
+    assert agent("review_details", right)["status"] == "locked"
+    assert agent("review_details", right, call_id="another-call")["status"] == "ready_to_confirm"
+
+
+def test_save_needs_an_answer_after_the_read_back(client, agent, patient):
+    agent("review_details", patient)
+    history = [{"role": "user", "message": "My ZIP is 78701"}, {"role": "tool_call_result", "name": "review_details"},
+               {"role": "bot", "message": "Is everything correct?"}]
+    assert agent("save_details", history=history)["status"] == "not_confirmed"
+    assert records(client) == []
+    history.append({"role": "user", "message": "Yes"})
+    assert agent("save_details", history=history)["status"] == "saved"
+
+
+def register(agent, patient, call_id="call-1"):
+    agent("review_details", patient, call_id=call_id)
+    return agent("save_details", call_id=call_id)
+
+
+def test_first_appointment(client, agent, patient):
+    assert agent("book_appointment", {"slot_id": "2027-01-04T09:00"})["status"] == "not_registered"
+    times = register(agent, patient)["times"]
+    assert len({t["slot_id"][:10] for t in times}) == 3  # three different days
+    assert agent("book_appointment", {"slot_id": times[0]["slot_id"]})["time"] == times[0]["say"]
+    assert agent("book_appointment", {"slot_id": times[1]["slot_id"]})["status"] == "booked"  # changed their mind
+    assert times[0]["slot_id"] in [t["slot_id"] for t in agent("save_details")["times"]]  # the first one is free again
+    year, month, day = times[1]["slot_id"][:10].split("-")
+    assert f"{month}/{day}/{year}" in client.get("/dashboard").text
+
+
+def test_a_time_cannot_be_booked_twice(client, agent, patient):
+    slot = register(agent, patient)["times"][0]["slot_id"]
+    second = register(agent, {**patient, "first_name": "Tom"}, call_id="b")
+    assert slot in [t["slot_id"] for t in second["times"]]
+    assert agent("book_appointment", {"slot_id": slot})["status"] == "booked"
+    refused = agent("book_appointment", {"slot_id": slot}, call_id="b")
+    assert refused["status"] == "not_available" and slot not in [t["slot_id"] for t in refused["times"]]
+    for bad in ("", "tomorrow", "2020-01-01T09:00"):
+        assert agent("book_appointment", {"slot_id": bad}, call_id="b")["status"] == "not_available"
 
 
 def test_database_failure_is_explained_and_can_be_retried(client, agent, patient, monkeypatch):

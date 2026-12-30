@@ -8,7 +8,7 @@
   :root { --ink:#17303a; --soft:#5b7078; --line:#dbe4e6; --bg:#f4f7f7; --card:#fff; --accent:#0b6e6e; }
   * { box-sizing:border-box }
   body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif }
-  main { max-width:1120px; margin:0 auto; padding:32px 20px 64px }
+  main { max-width:1240px; margin:0 auto; padding:32px 20px 64px }
   h1 { font-size:26px; margin:0 } h2 { font-size:18px; margin:36px 0 12px }
   p { margin:4px 0; color:var(--soft) }
   form { display:flex; flex-wrap:wrap; gap:8px; margin-top:20px }
@@ -39,7 +39,7 @@
   <div class="scroll">
   {% if patients %}
     <table>
-      <tr><th>Name</th><th>Born</th><th>Sex</th><th>Contact</th><th>Address</th><th>Insurance</th><th>Emergency contact</th><th>Registered (UTC)</th></tr>
+      <tr><th>Name</th><th>Born</th><th>Sex</th><th>Contact</th><th>Address</th><th>Insurance</th><th>Emergency contact</th><th>First appointment</th><th>Registered (UTC)</th></tr>
       {% for p in patients %}
       <tr>
         <td>{{ p.first_name }} {{ p.last_name }}<br><small>{{ p.preferred_language }}</small></td>
@@ -49,6 +49,7 @@
         <td class="wide">{{ p.address_line_1 }}{% if p.address_line_2 %}, {{ p.address_line_2 }}{% endif %}<br>{{ p.city }}, {{ p.state }} {{ p.zip_code }}</td>
         <td>{{ p.insurance_provider or "Not given" }}{% if p.insurance_member_id %}<br><small>{{ p.insurance_member_id }}</small>{% endif %}</td>
         <td>{{ p.emergency_contact_name or "Not given" }}{% if p.emergency_contact_phone %}<br><small class="nowrap">({{ p.emergency_contact_phone[:3] }}) {{ p.emergency_contact_phone[3:6] }}-{{ p.emergency_contact_phone[6:] }}</small>{% endif %}</td>
+        <td class="nowrap">{% if p.patient_id in visits %}{{ visits[p.patient_id].strftime("%m/%d/%Y") }}<br><small>{{ visits[p.patient_id].strftime("%I:%M %p") }}</small>{% else %}None{% endif %}</td>
         <td class="nowrap">{{ p.created_at.strftime("%m/%d/%Y %H:%M") }}</td>
       </tr>
       {% endfor %}

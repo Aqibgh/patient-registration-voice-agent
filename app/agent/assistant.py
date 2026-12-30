@@ -37,7 +37,7 @@ PATIENT_FIELDS = {
 }
 
 
-def tool(name: str, description: str, properties: dict, required: list[str], waiting: str | None = None) -> dict:
+def tool(name: str, description: str, properties: dict, required: list[str], waiting: tuple[str, str] | None = None) -> dict:
     result: dict[str, Any] = {
         "type": "function",
         "function": {
@@ -47,7 +47,11 @@ def tool(name: str, description: str, properties: dict, required: list[str], wai
         },
     }
     if waiting:  # spoken while the tool runs, so the caller never hears silence
-        result["messages"] = [{"type": "request-start", "content": waiting}]
+        english, spanish = waiting
+        result["messages"] = [{"type": "request-start", "contents": [
+            {"type": "text", "text": english, "language": "en"},
+            {"type": "text", "text": spanish, "language": "es"},
+        ]}]
     return result
 
 
@@ -75,14 +79,20 @@ def build_assistant(base_url: str, webhook_secret: str) -> dict[str, Any]:
                 "existing_date_of_birth": text("Only for updates: the date of birth on file, MM/DD/YYYY"),
             },
             ["optional_details_offered"],
-            "Let me check those details.",
+            ("Let me check those details.", "Permítame revisar esos datos."),
         ),
         tool(
             "save_details",
             "Save the details that were just read back. Only use it after the caller clearly says they are correct.",
             {},
             [],
-            "One moment while I save that.",
+            ("One moment while I save that.", "Un momento mientras lo guardo."),
+        ),
+        tool(
+            "book_appointment",
+            "Book the first appointment, after the registration is saved. Use a slot_id from the times you were given.",
+            {"slot_id": text("The slot_id of the time the caller chose, such as 2027-01-04T09:00")},
+            ["slot_id"],
         ),
         {"type": "endCall"},
     ]
@@ -100,12 +110,18 @@ def build_assistant(base_url: str, webhook_secret: str) -> dict[str, Any]:
         "voice": {"provider": "vapi", "voiceId": "Savannah"},
         # "multi" understands English and Spanish in the same call.
         "transcriber": {"provider": "deepgram", "model": "nova-3", "language": "multi"},
-        # People pause while reading out numbers, so wait longer after digits.
+        # Answer quickly, except when the caller is reading out numbers or letters: people pause there.
         "startSpeakingPlan": {
-            "waitSeconds": 0.4,
+            "waitSeconds": 0.2,
             "transcriptionEndpointingPlan": {
-                "onPunctuationSeconds": 0.3, "onNoPunctuationSeconds": 1.2, "onNumberSeconds": 1.2,
+                "onPunctuationSeconds": 0.2, "onNoPunctuationSeconds": 0.8, "onNumberSeconds": 0.8,
             },
+            "customEndpointingRules": [{
+                "type": "assistant",
+                "regex": "phone|spell|member|insurance|emergency|tel[eé]fono|deletre|seguro|emergencia",
+                "regexOptions": [{"type": "ignore-case", "enabled": True}],
+                "timeoutSeconds": 1.5,
+            }],
         },
         "hooks": [
             {
@@ -121,7 +137,7 @@ def build_assistant(base_url: str, webhook_secret: str) -> dict[str, Any]:
             },
         ],
         "backgroundSound": "off",
-        "maxDurationSeconds": 900,
+        "maxDurationSeconds": 600,
         "server": {
             "url": f"{base_url.rstrip('/')}/vapi/webhook",
             "headers": {"X-Vapi-Secret": webhook_secret},
