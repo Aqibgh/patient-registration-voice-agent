@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patient registrations</title>
+<style>
+  :root { --ink:#17303a; --soft:#5b7078; --line:#dbe4e6; --bg:#f4f7f7; --card:#fff; --accent:#0b6e6e; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif }
+  main { max-width:1120px; margin:0 auto; padding:32px 20px 64px }
+  h1 { font-size:26px; margin:0 } h2 { font-size:18px; margin:36px 0 12px }
+  p { margin:4px 0; color:var(--soft) }
+  form { display:flex; flex-wrap:wrap; gap:8px; margin-top:20px }
+  input, button { font:inherit; padding:8px 12px; border:1px solid #a9babe; border-radius:6px; background:#fff; color:inherit }
+  input { min-width:0; flex:0 1 260px }
+  button { background:var(--accent); border-color:var(--accent); color:#fff; cursor:pointer }
+  :focus-visible { outline:3px solid #7cc5c5; outline-offset:1px }
+  .scroll { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:8px }
+  table { width:100%; border-collapse:collapse; font-size:14px }
+  th, td { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line); vertical-align:top }
+  tr:last-child td { border-bottom:0 } th { color:var(--soft); font-weight:600; white-space:nowrap }
+  .nowrap { white-space:nowrap } .wide { min-width:170px } small { color:var(--soft) }
+  .empty { padding:20px 14px; margin:0 }
+  summary { cursor:pointer; color:var(--accent) }
+  pre { white-space:pre-wrap; font:inherit; margin:8px 0 0; max-width:60ch }
+</style>
+</head>
+<body>
+<main>
+  <h1>Patient registrations</h1>
+  <p>Demo system. Please use made-up details only.</p>
+  <form method="get">
+    <input name="last_name" value="{{ last_name }}" placeholder="Last name" aria-label="Last name">
+    <button>Search</button>
+  </form>
+
+  <h2>Patients</h2>
+  <div class="scroll">
+  {% if patients %}
+    <table>
+      <tr><th>Name</th><th>Born</th><th>Sex</th><th>Contact</th><th>Address</th><th>Insurance</th><th>Emergency contact</th><th>Registered (UTC)</th></tr>
+      {% for p in patients %}
+      <tr>
+        <td>{{ p.first_name }} {{ p.last_name }}<br><small>{{ p.preferred_language }}</small></td>
+        <td class="nowrap">{{ p.date_of_birth.strftime("%m/%d/%Y") }}</td>
+        <td>{{ p.sex }}</td>
+        <td class="nowrap">({{ p.phone_number[:3] }}) {{ p.phone_number[3:6] }}-{{ p.phone_number[6:] }}{% if p.email %}<br><small>{{ p.email }}</small>{% endif %}</td>
+        <td class="wide">{{ p.address_line_1 }}{% if p.address_line_2 %}, {{ p.address_line_2 }}{% endif %}<br>{{ p.city }}, {{ p.state }} {{ p.zip_code }}</td>
+        <td>{{ p.insurance_provider or "Not given" }}{% if p.insurance_member_id %}<br><small>{{ p.insurance_member_id }}</small>{% endif %}</td>
+        <td>{{ p.emergency_contact_name or "Not given" }}{% if p.emergency_contact_phone %}<br><small class="nowrap">({{ p.emergency_contact_phone[:3] }}) {{ p.emergency_contact_phone[3:6] }}-{{ p.emergency_contact_phone[6:] }}</small>{% endif %}</td>
+        <td class="nowrap">{{ p.created_at.strftime("%m/%d/%Y %H:%M") }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% else %}<p class="empty">{% if last_name %}No patients with that last name.{% else %}No patients yet. Call the number to register one.{% endif %}</p>{% endif %}
+  </div>
+
+  <h2>Recent calls</h2>
+  <div class="scroll">
+  {% if calls %}
+    <table>
+      <tr><th>Started (UTC)</th><th>Result</th><th>Transcript</th></tr>
+      {% for c in calls %}
+      <tr>
+        <td class="nowrap">{{ c.created_at.strftime("%m/%d/%Y %H:%M") }}</td>
+        <td>{{ c.outcome.replace("_", " ").capitalize() }}</td>
+        <td>{% if c.transcript %}<details><summary>Show transcript</summary><pre>{{ c.transcript }}</pre></details>{% else %}<small>None yet</small>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% else %}<p class="empty">No calls yet.</p>{% endif %}
+  </div>
+</main>
+</body>
+</html>
